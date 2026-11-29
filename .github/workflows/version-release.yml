@@ -96,14 +96,19 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const version = 'v${{ steps.get_version.outputs.version }}';
-            const { data: releases } = await github.rest.repos.listReleases({
+            const releases = await github.paginate(github.rest.repos.listReleases, {
               owner: context.repo.owner,
               repo: context.repo.repo,
             });
+            const published = releases.some((release) =>
+              !release.draft && release.tag_name === version
+            );
             const draft = releases.find((release) =>
               release.draft && release.tag_name === version
             );
-            if (draft) {
+            if (published) {
+              core.info(`Release ${version} already exists; reusing it.`);
+            } else if (draft) {
               await github.rest.repos.updateRelease({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -112,8 +117,6 @@ jobs:
                 name: version,
                 draft: false,
               });
-            } else if (releases.some((release) => release.tag_name === version)) {
-              core.info(`Release ${version} already exists; reusing it.`);
             } else {
               await github.rest.repos.createRelease({
                 owner: context.repo.owner,
