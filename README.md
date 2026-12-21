@@ -59,7 +59,7 @@
 <h1>TODO: Project Name</h1>
 </div>
 
-[TODO](https://TODO.stability.nexus/) is a ... TODO: Project Description.
+[TODO](https://TODO.aossie.org/) is a ... TODO: Project Description.
 
 ---
 
@@ -110,10 +110,10 @@ TODO: Complete applicable items based on your project type
    - [ ] has had its main properties mathematically proven.
    - [ ] has been formally verified.
 - [ ] **The smart contracts** (if applicable):
-   - [ ] were thoroughly reviewed by at least two knights of The Stable Order.
+   - [ ] were thoroughly reviewed by at least two experienced smart contract reviewers.
    - [ ] were deployed to: [Add deployment details]
 - [ ] **The mobile app** (if applicable):
-   - [ ] has an _About_ page containing the Stability Nexus's logo and pointing to the social media accounts of the Stability Nexus.
+   - [ ] has an _About_ page containing AOSSIE's logo and pointing to AOSSIE's social media accounts.
    - [ ] is available for download as a release in this repo.
    - [ ] is available in the relevant app stores.
 - [ ] **The AI/ML components** (if applicable):
@@ -259,7 +259,7 @@ TODO: Add screenshots showcasing your application
 
 ⭐ Don't forget to star this repository if you find it useful! ⭐
 
-Thank you for considering contributing to this project! Contributions are highly appreciated and welcomed. To ensure smooth collaboration, please refer to our [Contribution Guidelines](./CONTRIBUTING.md).
+Thank you for considering contributing to this project! Contributions are highly appreciated and welcomed. To ensure smooth collaboration, please refer to AOSSIE's [Contribution Guidelines](https://github.com/AOSSIE-Org/.github/blob/main/CONTRIBUTING.md).
 
 ---
 
