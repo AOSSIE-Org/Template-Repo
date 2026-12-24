@@ -1,6 +1,6 @@
 # Maintainers, Mentors and Ideators
 
-This document lists the individuals fulfilling the key roles of [Maintainer](https://github.com/AOSSIE-Org/Info/blob/main/Roles/Maintainer.md), [Mentor](https://github.com/AOSSIE-Org/Info/blob/main/Roles/Mentors.md) and [Ideator](https://github.com/AOSSIE-Org/Info/blob/main/Roles/Ideator.md) for this repository, in accordance with [AOSSIE's Role Definitions](https://github.com/AOSSIE-Org/Info/tree/main/Roles).
+This document lists the individuals fulfilling the key roles of [Maintainer](https://github.com/AOSSIE-Org/Info/blob/main/Roles.md#maintainer), [Mentor](https://github.com/AOSSIE-Org/Info/blob/main/Roles.md#mentor) and [Ideator](https://github.com/AOSSIE-Org/Info/blob/main/Roles.md#ideator) for this repository, in accordance with [AOSSIE's Role Definitions](https://github.com/AOSSIE-Org/Info/blob/main/Roles.md).
 
 ---
 
