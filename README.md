@@ -261,7 +261,26 @@ TODO: Add screenshots showcasing your application
 
 Thank you for considering contributing to this project! Contributions are highly appreciated and welcomed. To ensure smooth collaboration, please refer to AOSSIE's [Contribution Guidelines](https://github.com/AOSSIE-Org/.github/blob/main/CONTRIBUTING.md).
 
----
+### Developer Certificate of Origin (DCO)
+
+This project uses the [Developer Certificate of Origin (DCO)](https://developercertificate.org/) to certify that contributors have the right to submit their work under the project's license. By signing off a commit, you certify that you wrote the code yourself or otherwise have the right to contribute it, as described in the DCO text linked above.
+
+**How to sign off a commit:** add the `-s` flag when you commit:
+
+```bash
+git commit -s -m "Your commit message"
+```
+
+This adds a Signed-off-by: Your Name <your.email@example.com> line to your commit message. Make sure the name and email match your Git configuration.
+
+**If a sign-off is missing on your latest commit:** amend it and force-push. First make sure you have no staged changes you don't want included, because `--amend` adds staged changes to the commit:
+
+```bash
+git commit --amend -s --no-edit
+git push --force-with-lease
+```
+Note that --amend only fixes the latest commit. If an earlier commit is missing a sign-off, use an interactive rebase to add the sign-off to each commit, then force-push with --force-with-lease.
+
 
 ## ✨ Maintainers
 
