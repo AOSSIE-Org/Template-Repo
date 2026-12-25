@@ -273,12 +273,13 @@ git commit -s -m "Your commit message"
 
 This adds a Signed-off-by: Your Name <your.email@example.com> line to your commit message. Make sure the name and email match your Git configuration.
 
-If a sign-off is missing: amend the commit and force-push:
+**If a sign-off is missing on your latest commit:** amend it and force-push. First make sure you have no staged changes you don't want included, because `--amend` adds staged changes to the commit:
+
 ```bash
 git commit --amend -s --no-edit
 git push --force-with-lease
-``` 
-For multiple commits, use an interactive rebase to add the sign-off to each commit, then force-push with --force-with-lease.
+```
+Note that --amend only fixes the latest commit. If an earlier commit is missing a sign-off, use an interactive rebase to add the sign-off to each commit, then force-push with --force-with-lease.
 
 
 ## ✨ Maintainers
