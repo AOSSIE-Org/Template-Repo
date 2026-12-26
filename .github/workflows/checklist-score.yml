@@ -36,34 +36,32 @@ jobs:
               "## 🔬 Analysis":       "analysis",
           }
 
-          CATEGORY_TOTALS = {
-              "basics": 8,
-              "change_control": 6,
-              "reporting": 8,
-              "quality": 11,
-              "security": 9,
-              "analysis": 7,
-          }
-
-          with open("BestPracticesChecklist.md") as f:
+          with open("BestPracticesChecklist.md", encoding="utf-8") as f:
               content = f.read()
 
           lines = content.splitlines()
           current_cat = None
-          counts = {k: 0 for k in CATEGORY_TOTALS}
+          counts = {cat: 0 for cat in CATEGORY_HEADERS.values()}
+          category_totals = {cat: 0 for cat in CATEGORY_HEADERS.values()}
 
           for line in lines:
               stripped = line.strip()
-              for header, cat in CATEGORY_HEADERS.items():
-                  if stripped == header:
-                      current_cat = cat
-                      break
-              # [x] = Met, [~] = N/A (counts as met)
-              if current_cat and re.match(r'- \[[xX~]\]', stripped):
-                  counts[current_cat] += 1
+              if stripped in CATEGORY_HEADERS:
+                  current_cat = CATEGORY_HEADERS[stripped]
+                  continue
+              if stripped.startswith("## "):
+                  current_cat = None
+                  continue
+              if current_cat:
+                  # [ ] = Unmet, [x]/[X] = Met, [~] = N/A (counts as met)
+                  match = re.match(r'- \[([ xX~])\](?:\s|$)', stripped)
+                  if match:
+                      category_totals[current_cat] += 1
+                      if match.group(1) in "xX~":
+                          counts[current_cat] += 1
 
           total_met = sum(counts.values())
-          total = sum(CATEGORY_TOTALS.values())
+          total = sum(category_totals.values())
           percent = round((total_met / total) * 100) if total > 0 else 0
 
           if percent >= 80:
@@ -86,8 +84,8 @@ jobs:
               "percent": percent,
               "color": color,
               "categories": {
-                  cat: {"met": counts[cat], "total": CATEGORY_TOTALS[cat]}
-                  for cat in CATEGORY_TOTALS
+                  cat: {"met": counts[cat], "total": category_totals[cat]}
+                  for cat in category_totals
               }
           }
 
