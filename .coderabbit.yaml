@@ -90,7 +90,7 @@ reviews:
       # Disable docstring coverage checks (let's assume we don't need them)
       mode: off
 
-  # Exclude these paths from reviews (build artifacts and dependencies)
+  # Exclude these paths from reviews (build artifacts, caches, and dependencies)
   path_filters:
     - "!**/node_modules/**" # npm dependencies
     - "!**/android/**" # Native Android build files
@@ -98,6 +98,15 @@ reviews:
     - "!**/.expo/**" # Expo build cache
     - "!**/.expo-shared/**" # Expo shared config
     - "!**/dist/**" # Build output
+    - "!**/build/**" # Build output
+    - "!**/.next/**" # Next.js build output
+    - "!**/__pycache__/**" # Python bytecode cache
+    - "!**/*.pyc" # Compiled Python files
+    - "!**/*.pyo" # Optimized Python files
+    - "!**/*.min.js" # Minified JavaScript
+    - "!**/*.min.css" # Minified CSS
+    - "!**/*.bundle.js" # Bundled JavaScript
+    - "!**/*.map" # Source maps
 
   # Use the following tools when reviewing
   tools:
