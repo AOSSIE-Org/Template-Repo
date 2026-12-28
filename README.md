@@ -259,7 +259,8 @@ TODO: Add screenshots showcasing your application
 
 ⭐ Don't forget to star this repository if you find it useful! ⭐
 
-Thank you for considering contributing to this project! Contributions are highly appreciated and welcomed. To ensure smooth collaboration, please refer to AOSSIE's [Contribution Guidelines](https://github.com/AOSSIE-Org/.github/blob/main/CONTRIBUTING.md).
+Start with [AOSSIE's contribution guidelines](https://github.com/AOSSIE-Org/Info/blob/main/CONTRIBUTING.md).
+Making your first commit? Learn [how to sign off a commit or fix a missing DCO sign-off](docs/DCO.md).
 
 ---
 
@@ -282,4 +283,4 @@ Thanks a lot for spending your time helping TODO grow. Keep rocking 🥂
 
 [![Contributors](https://contrib.rocks/image?repo=AOSSIE-Org/TODO)](https://github.com/AOSSIE-Org/TODO/graphs/contributors)
 
-© 2026 AOSSIE 
+© 2026 AOSSIE
