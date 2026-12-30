@@ -1,0 +1,211 @@
+name: GUAC Supply Chain Analysis
+
+# Optional supply-chain knowledge graph workflow (Issue #135).
+# Manual/reusable by default so template adopters opt in explicitly.
+# See docs/guac.md for setup, repository variables, secrets, and local usage.
+on:
+  workflow_dispatch:
+    inputs:
+      sbom_format:
+        description: "SBOM output format"
+        required: false
+        default: "spdx-json"
+        type: choice
+        options:
+          - spdx-json
+          - cyclonedx-json
+      add_vuln_on_ingest:
+        description: "Enrich ingested SBOM with vulnerability metadata (OSV)"
+        required: false
+        default: false
+        type: boolean
+      add_license_on_ingest:
+        description: "Enrich ingested SBOM with license metadata"
+        required: false
+        default: false
+        type: boolean
+      add_eol_on_ingest:
+        description: "Enrich ingested SBOM with end-of-life metadata"
+        required: false
+        default: false
+        type: boolean
+      add_depsdev_on_ingest:
+        description: "Enrich ingested SBOM with deps.dev metadata"
+        required: false
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      sbom_format:
+        description: "SBOM output format (spdx-json or cyclonedx-json)"
+        required: false
+        default: "spdx-json"
+        type: string
+      add_vuln_on_ingest:
+        required: false
+        default: false
+        type: boolean
+      add_license_on_ingest:
+        required: false
+        default: false
+        type: boolean
+      add_eol_on_ingest:
+        required: false
+        default: false
+        type: boolean
+      add_depsdev_on_ingest:
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      GUAC_HEADER_CONTENT:
+        description: "Optional RFC 822 authentication headers for the GUAC endpoint"
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  GUAC_VERSION: v1.1.0
+  GUACONE_LINUX_AMD64_SHA256: fb929dfb5a96dc3e5d8c6af52806f565c465662e5de3af42926b886bac1675d2
+
+jobs:
+  generate-sbom:
+    name: Generate SBOM
+    runs-on: ubuntu-latest
+    outputs:
+      sbom_file: ${{ steps.select-format.outputs.sbom_file }}
+      sbom_format: ${{ steps.select-format.outputs.sbom_format }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate SBOM format
+        id: select-format
+        env:
+          REQUESTED_FORMAT: ${{ inputs.sbom_format || 'spdx-json' }}
+        run: |
+          set -euo pipefail
+          case "$REQUESTED_FORMAT" in
+            spdx-json)
+              sbom_file="sbom.spdx.json"
+              ;;
+            cyclonedx-json)
+              sbom_file="sbom.cdx.json"
+              ;;
+            *)
+              echo "::error::Unsupported sbom_format: $REQUESTED_FORMAT (expected spdx-json or cyclonedx-json)" >&2
+              exit 1
+              ;;
+          esac
+          printf 'sbom_format=%s\n' "$REQUESTED_FORMAT" >> "$GITHUB_OUTPUT"
+          printf 'sbom_file=%s\n' "$sbom_file" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SBOM with Syft
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: "."
+          format: ${{ steps.select-format.outputs.sbom_format }}
+          output-file: ${{ steps.select-format.outputs.sbom_file }}
+          upload-artifact: "false"
+          upload-release-assets: "false"
+
+      - name: Verify generated SBOM is valid JSON
+        env:
+          SBOM_FILE: ${{ steps.select-format.outputs.sbom_file }}
+        run: |
+          set -euo pipefail
+          if [ ! -s "$SBOM_FILE" ]; then
+            echo "::error::Generated SBOM file is missing or empty: $SBOM_FILE" >&2
+            exit 1
+          fi
+          python3 -c 'import json, os, sys; f = open(os.environ["SBOM_FILE"], encoding="utf-8"); data = json.load(f); f.close(); sys.exit(0 if isinstance(data, dict) and data else 1)'
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guac-sbom
+          path: ${{ steps.select-format.outputs.sbom_file }}
+          retention-days: 14
+          if-no-files-found: error
+
+  ingest-guac:
+    name: Ingest SBOM into GUAC
+    needs: generate-sbom
+    if: ${{ vars.GUAC_GQL_ADDR != '' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download SBOM artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: guac-sbom
+          path: sbom-input
+
+      - name: Install and verify guacone binary
+        run: |
+          set -euo pipefail
+          url="https://github.com/guacsec/guac/releases/download/${GUAC_VERSION}/guacone-linux-amd64"
+          curl -fsSL "$url" -o "$RUNNER_TEMP/guacone"
+          echo "${GUACONE_LINUX_AMD64_SHA256}  ${RUNNER_TEMP}/guacone" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/guacone"
+
+      - name: Ingest SBOM into configured GUAC GraphQL endpoint
+        env:
+          GUAC_GQL_ADDR: ${{ vars.GUAC_GQL_ADDR }}
+          GUAC_CSUB_ADDR: ${{ vars.GUAC_CSUB_ADDR }}
+          GUAC_CSUB_TLS: ${{ vars.GUAC_CSUB_TLS }}
+          GUAC_HEADER_CONTENT: ${{ secrets.GUAC_HEADER_CONTENT }}
+          ADD_VULN: ${{ inputs.add_vuln_on_ingest }}
+          ADD_LICENSE: ${{ inputs.add_license_on_ingest }}
+          ADD_EOL: ${{ inputs.add_eol_on_ingest }}
+          ADD_DEPSDEV: ${{ inputs.add_depsdev_on_ingest }}
+        run: |
+          set -euo pipefail
+          if [ -n "$GUAC_HEADER_CONTENT" ] && [[ "$GUAC_GQL_ADDR" != https://* ]]; then
+            echo "::error::GUAC_GQL_ADDR must use https:// when GUAC_HEADER_CONTENT is set." >&2
+            exit 1
+          fi
+          args=(collect files --gql-addr "$GUAC_GQL_ADDR")
+          if [ -n "$GUAC_CSUB_ADDR" ]; then
+            args+=(--csub-addr "$GUAC_CSUB_ADDR")
+          fi
+          if [ "$GUAC_CSUB_TLS" = "true" ]; then
+            args+=(--csub-tls)
+          fi
+          if [ "$ADD_VULN" = "true" ]; then
+            args+=(--add-vuln-on-ingest)
+          fi
+          if [ "$ADD_LICENSE" = "true" ]; then
+            args+=(--add-license-on-ingest)
+          fi
+          if [ "$ADD_EOL" = "true" ]; then
+            args+=(--add-eol-on-ingest)
+          fi
+          if [ "$ADD_DEPSDEV" = "true" ]; then
+            args+=(--add-depsdev-on-ingest)
+          fi
+          header_file=""
+          if [ -n "$GUAC_HEADER_CONTENT" ]; then
+            header_file="$RUNNER_TEMP/guac-headers.txt"
+            (
+              umask 077
+              printf '%s\n' "$GUAC_HEADER_CONTENT" > "$header_file"
+            )
+            args+=(--header-file "$header_file")
+          fi
+          # guacone v1.1.0 logs ingestion errors without always exiting non-zero.
+          log_file="$RUNNER_TEMP/guacone-ingest.log"
+          "$RUNNER_TEMP/guacone" "${args[@]}" sbom-input 2>&1 | tee "$log_file"
+          if grep -q "completed ingestion with error" "$log_file"; then
+            echo "::error::GUAC reported one or more document ingestion errors." >&2
+            exit 1
+          fi
+
+      - name: Clean up temporary header file
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/guac-headers.txt" "$RUNNER_TEMP/guacone-ingest.log"
