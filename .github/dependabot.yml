@@ -10,6 +10,12 @@
 #     open-pull-requests-limit: 5
 #     labels: ["dependencies"]
 #     commit-message: { prefix: "chore(deps)" }
+#
+# For monorepos or multiple manifest folders within a declared ecosystem, replace `directory` with
+# `directories` (supports globs; Dependabot cannot auto-discover ecosystems without listing them):
+#
+#     directories: ["/", "/packages/*"]
+#     exclude-paths: ["/packages/examples"]
 
 version: 2
 updates:
