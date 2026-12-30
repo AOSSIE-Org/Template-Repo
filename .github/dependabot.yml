@@ -1,15 +1,16 @@
 # Dependabot configuration
-# Docs: https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+# Docs: https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
 #
-# Only GitHub Actions is enabled by default, because an ecosystem without manifests makes every
-# Dependabot run fail. Add a block for each package manager your project actually uses, e.g.:
+# Only ecosystems with detected manifests are enabled, because an ecosystem without manifests
+# makes every Dependabot run fail. Regenerate with:
+#   python3 .github/scripts/generate_dependabot.py
+# Or run the "Dependabot Auto-Discover" GitHub Actions workflow manually.
 #
-#   - package-ecosystem: "npm"        # also: pip, pub, cargo, gomod, gradle, maven, docker, ...
-#     directory: "/"                  # folder containing package.json / requirements.txt / pubspec.yaml
-#     schedule: { interval: "weekly" }
-#     open-pull-requests-limit: 5
-#     labels: ["dependencies"]
-#     commit-message: { prefix: "chore(deps)" }
+# For monorepos within a declared ecosystem, Dependabot supports `directories` with globs
+# (and `exclude-paths`) instead of singular `directory`:
+#   directories: ["/", "/packages/*"]
+#   exclude-paths: ["/packages/examples"]
+# Pass `--use-globs` to collapse sibling folders when every sibling contains a manifest.
 
 version: 2
 updates:
