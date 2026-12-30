@@ -57,6 +57,10 @@ on:
         required: false
         default: false
         type: boolean
+    secrets:
+      GUAC_HEADER_CONTENT:
+        description: "Optional RFC 822 authentication headers for the GUAC endpoint"
+        required: false
 
 permissions:
   contents: read
@@ -161,6 +165,10 @@ jobs:
           ADD_DEPSDEV: ${{ inputs.add_depsdev_on_ingest }}
         run: |
           set -euo pipefail
+          if [ -n "$GUAC_HEADER_CONTENT" ] && [[ "$GUAC_GQL_ADDR" != https://* ]]; then
+            echo "::error::GUAC_GQL_ADDR must use https:// when GUAC_HEADER_CONTENT is set." >&2
+            exit 1
+          fi
           args=(collect files --gql-addr "$GUAC_GQL_ADDR")
           if [ -n "$GUAC_CSUB_ADDR" ]; then
             args+=(--csub-addr "$GUAC_CSUB_ADDR")

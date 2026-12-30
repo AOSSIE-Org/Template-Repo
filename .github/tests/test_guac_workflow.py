@@ -3,18 +3,61 @@
 Uses only the Python standard library so it runs without extra dependencies.
 """
 
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import tempfile
+import textwrap
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "guac-analysis.yml"
+TESTS_WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "tests.yml"
 DOC_PATH = REPO_ROOT / "docs" / "guac.md"
 
-ALLOWED_SBOM_FORMATS = ("spdx-json", "cyclonedx-json")
 SHA_PIN_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}(\s+#.*)?$")
 HEX_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 UNSAFE_EXPR_RE = re.compile(r"\$\{\{\s*(inputs|vars|secrets)\.")
+
+
+def find_bash() -> str:
+    """Locate bash on Linux/macOS CI or Git Bash on Windows."""
+    bash = shutil.which("bash")
+    if bash:
+        return bash
+    for candidate in (
+        Path(r"C:\Program Files\Git\bin\bash.exe"),
+        Path(r"C:\Program Files (x86)\Git\bin\bash.exe"),
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    raise unittest.SkipTest("bash is not available to execute workflow shell blocks")
+
+
+def extract_step_run_block(text: str, step_name: str) -> str:
+    """Extract the literal `run: |` shell script for a named workflow step."""
+    lines = text.splitlines()
+    for idx, line in enumerate(lines):
+        if line.strip() == f"- name: {step_name}":
+            step_indent = len(line) - len(line.lstrip(" "))
+            for j in range(idx + 1, len(lines)):
+                cur = lines[j]
+                cur_stripped = cur.strip()
+                cur_indent = len(cur) - len(cur.lstrip(" "))
+                if cur_stripped and cur_indent <= step_indent:
+                    break
+                if cur_stripped == "run: |":
+                    block_lines: list[str] = []
+                    for k in range(j + 1, len(lines)):
+                        bline = lines[k]
+                        bindent = len(bline) - len(bline.lstrip(" "))
+                        if bline.strip() and bindent <= cur_indent:
+                            break
+                        block_lines.append(bline)
+                    return textwrap.dedent("\n".join(block_lines)) + "\n"
+    raise AssertionError(f"run: | block not found for step: {step_name}")
 
 
 def validate_workflow_text(text: str) -> list[str]:
@@ -51,6 +94,9 @@ def validate_workflow_text(text: str) -> list[str]:
     if "if: ${{ vars.GUAC_GQL_ADDR != '' }}" not in text:
         errors.append("ingest job must be gated on vars.GUAC_GQL_ADDR != ''")
 
+    if '[[ "$GUAC_GQL_ADDR" != https://* ]]' not in text:
+        errors.append("workflow must reject non-HTTPS GUAC_GQL_ADDR when credentials are set")
+
     sha_match = re.search(r"^\s*GUACONE_LINUX_AMD64_SHA256:\s*(\S+)\s*$", text, re.MULTILINE)
     if not sha_match or not HEX_SHA256_RE.match(sha_match.group(1)):
         errors.append("GUACONE_LINUX_AMD64_SHA256 must be a 64-char lowercase hex SHA-256")
@@ -82,11 +128,6 @@ def validate_workflow_text(text: str) -> list[str]:
     return errors
 
 
-def is_supported_sbom_format(value: str) -> bool:
-    """Match the workflow's allowed SBOM formats."""
-    return value in ALLOWED_SBOM_FORMATS
-
-
 class GuacWorkflowValidationTest(unittest.TestCase):
     def setUp(self) -> None:
         self.workflow_text = WORKFLOW_PATH.read_text(encoding="utf-8")
@@ -95,21 +136,112 @@ class GuacWorkflowValidationTest(unittest.TestCase):
         errors = validate_workflow_text(self.workflow_text)
         self.assertEqual(errors, [], f"unexpected workflow violations: {errors}")
 
-    def test_doc_exists_and_references_workflow_and_env_names(self) -> None:
+    def test_reusable_workflow_declares_optional_header_secret(self) -> None:
+        lines = self.workflow_text.splitlines()
+        in_call = False
+        in_secrets = False
+        in_header = False
+        found_optional = False
+        for line in lines:
+            if line == "  workflow_call:":
+                in_call = True
+                continue
+            if in_call and line and not line.startswith("    "):
+                break
+            if in_call and line == "    secrets:":
+                in_secrets = True
+                continue
+            if in_secrets and line == "      GUAC_HEADER_CONTENT:":
+                in_header = True
+                continue
+            if in_header:
+                if line.startswith("        ") and line.strip() == "required: false":
+                    found_optional = True
+                    break
+                if line.strip() and not line.startswith("        "):
+                    break
+        self.assertTrue(found_optional, "workflow_call must declare optional secret GUAC_HEADER_CONTENT")
+
+    def test_pr_ci_workflow_runs_unittest_discovery(self) -> None:
+        ci_text = TESTS_WORKFLOW_PATH.read_text(encoding="utf-8")
+        self.assertIn("pull_request:", ci_text)
+        self.assertIn("python3 -B -m unittest discover -s .github/tests -v", ci_text)
+        self.assertIn("permissions:\n  contents: read\n", ci_text)
+
+    def test_doc_exists_and_documents_security_and_reusable_secrets(self) -> None:
         doc_text = DOC_PATH.read_text(encoding="utf-8")
         self.assertIn(".github/workflows/guac-analysis.yml", doc_text)
         self.assertIn("GUAC_GQL_ADDR", doc_text)
         self.assertIn("GUAC_CSUB_ADDR", doc_text)
         self.assertIn("GUAC_HEADER_CONTENT", doc_text)
         self.assertIn("GUACONE_LINUX_AMD64_SHA256", doc_text)
+        self.assertIn("secrets: inherit", doc_text)
+        self.assertIn("must not redirect", doc_text)
+        self.assertIn("narrowly scoped", doc_text)
+        self.assertIn("HTTPHeaderTransport", doc_text)
 
-    def test_supported_and_invalid_sbom_formats(self) -> None:
-        for fmt in ALLOWED_SBOM_FORMATS:
-            self.assertIn(f"{fmt})", self.workflow_text)
-            self.assertIn(f"- {fmt}", self.workflow_text)
-            self.assertTrue(is_supported_sbom_format(fmt), fmt)
+    def test_format_selector_accepts_supported_and_rejects_invalid_formats(self) -> None:
+        bash = find_bash()
+        script = extract_step_run_block(self.workflow_text, "Validate SBOM format")
+
+        expected_files = {
+            "spdx-json": "sbom.spdx.json",
+            "cyclonedx-json": "sbom.cdx.json",
+        }
+        for fmt, expected_file in expected_files.items():
+            with tempfile.NamedTemporaryFile("r+", encoding="utf-8", delete=False) as out:
+                out_path = Path(out.name)
+            try:
+                env = os.environ.copy()
+                env["REQUESTED_FORMAT"] = fmt
+                env["GITHUB_OUTPUT"] = str(out_path)
+                proc = subprocess.run([bash, "-c", script], env=env, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, f"{fmt} failed: {proc.stderr}")
+                outputs = dict(
+                    line.split("=", 1)
+                    for line in out_path.read_text(encoding="utf-8").splitlines()
+                    if "=" in line
+                )
+                self.assertEqual(outputs.get("sbom_format"), fmt)
+                self.assertEqual(outputs.get("sbom_file"), expected_file)
+            finally:
+                out_path.unlink(missing_ok=True)
+
         for bad_fmt in ("", "xml", "spdx", "../../etc/passwd", "spdx-json;rm -rf /"):
-            self.assertFalse(is_supported_sbom_format(bad_fmt), bad_fmt)
+            with tempfile.NamedTemporaryFile("r+", encoding="utf-8", delete=False) as out:
+                out_path = Path(out.name)
+            try:
+                env = os.environ.copy()
+                env["REQUESTED_FORMAT"] = bad_fmt
+                env["GITHUB_OUTPUT"] = str(out_path)
+                proc = subprocess.run([bash, "-c", script], env=env, capture_output=True, text=True)
+                self.assertNotEqual(proc.returncode, 0, f"expected failure for {bad_fmt!r}")
+                self.assertEqual(out_path.read_text(encoding="utf-8"), "")
+            finally:
+                out_path.unlink(missing_ok=True)
+
+    def test_https_guard_blocks_http_only_when_credentials_are_set(self) -> None:
+        bash = find_bash()
+        full_script = extract_step_run_block(
+            self.workflow_text, "Ingest SBOM into configured GUAC GraphQL endpoint"
+        )
+        guard_script = full_script.split("args=(", 1)[0]
+
+        cases = [
+            ("http://guac.example.org/query", "Authorization: Bearer tok", 1),
+            ("https://guac.example.org/query", "Authorization: Bearer tok", 0),
+            ("http://localhost:8080/query", "", 0),
+        ]
+        for addr, header, expected_rc in cases:
+            env = os.environ.copy()
+            env["GUAC_GQL_ADDR"] = addr
+            env["GUAC_HEADER_CONTENT"] = header
+            proc = subprocess.run([bash, "-c", guard_script], env=env, capture_output=True, text=True)
+            self.assertEqual(
+                proc.returncode,
+                expected_rc,
+                f"addr={addr!r}, header_set={bool(header)}: stdout={proc.stdout!r} stderr={proc.stderr!r}",
+            )
 
     def test_validator_rejects_unpinned_action(self) -> None:
         tampered = self.workflow_text.replace(
@@ -136,6 +268,11 @@ class GuacWorkflowValidationTest(unittest.TestCase):
         tampered = self.workflow_text.replace("if: ${{ vars.GUAC_GQL_ADDR != '' }}", "if: true")
         errors = validate_workflow_text(tampered)
         self.assertTrue(any("gated" in e for e in errors), errors)
+
+    def test_validator_rejects_missing_https_guard(self) -> None:
+        tampered = self.workflow_text.replace('[[ "$GUAC_GQL_ADDR" != https://* ]]', "false")
+        errors = validate_workflow_text(tampered)
+        self.assertTrue(any("non-HTTPS" in e for e in errors), errors)
 
     def test_validator_rejects_broad_permissions(self) -> None:
         tampered = self.workflow_text.replace("contents: read", "contents: write")
