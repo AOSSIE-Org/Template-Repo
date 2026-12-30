@@ -1,0 +1,74 @@
+name: Dependabot Auto-Discover
+
+on:
+  pull_request:
+    paths:
+      - ".github/dependabot.yml"
+      - ".github/scripts/generate_dependabot.py"
+      - ".github/scripts/test_generate_dependabot.py"
+      - ".github/workflows/dependabot-autodiscover.yml"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check = verify dependabot.yml is in sync; update = regenerate and commit"
+        required: true
+        default: "check"
+        type: choice
+        options:
+          - check
+          - update
+      use_globs:
+        description: "Collapse sibling directories to <parent>/* when every sibling has a manifest"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || inputs.mode == 'check'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run generator unit tests
+        run: python3 -m unittest discover -s .github/scripts -p "test_*.py" -v
+
+      - name: Verify .github/dependabot.yml is in sync
+        run: python3 .github/scripts/generate_dependabot.py --check
+
+  update:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'update'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Regenerate .github/dependabot.yml
+        env:
+          USE_GLOBS: ${{ inputs.use_globs }}
+        run: |
+          if [ "$USE_GLOBS" = "true" ]; then
+            python3 .github/scripts/generate_dependabot.py --use-globs
+          else
+            python3 .github/scripts/generate_dependabot.py --no-use-globs
+          fi
+
+      - name: Commit updated .github/dependabot.yml
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .github/dependabot.yml
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(deps): update dependabot configuration [skip ci]"
+            git push
+          else
+            echo "No dependabot.yml changes needed."
+          fi
