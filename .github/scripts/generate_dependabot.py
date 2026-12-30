@@ -75,12 +75,17 @@ HEADER = """# Dependabot configuration
 # For monorepos within a declared ecosystem, Dependabot supports `directories` with globs
 # (and `exclude-paths`) instead of singular `directory`:
 #   directories: ["/", "/packages/*"]
-#   exclude-paths: ["/packages/examples"]
+#   exclude-paths: ["packages/examples"]
 # Pass `--use-globs` to collapse sibling folders when every sibling contains a manifest.
-# dependabot-autodiscover: use_globs={use_globs}
+# dependabot-autodiscover: {policy_json}
 """
 
-POLICY_RE = re.compile(r"^#\s*dependabot-autodiscover:\s*use_globs=(true|false)\s*$", re.MULTILINE)
+DEFAULT_INTERVAL = "weekly"
+DEFAULT_ACTIONS_INTERVAL = "monthly"
+DEFAULT_LIMIT = 5
+DEFAULT_USE_GLOBS = False
+
+POLICY_RE = re.compile(r"^#\s*dependabot-autodiscover:\s*(\{.*\})\s*$", re.MULTILINE)
 
 
 def _is_excluded(rel_posix: str, exclude_patterns: tuple[str, ...]) -> bool:
@@ -166,14 +171,18 @@ def discover_ecosystems(
     return {eco: sorted(dirs) for eco, dirs in found.items()}
 
 
-def collapse_sibling_globs(
+def _collapse_sibling_globs_with_meta(
     root: Path,
     directories: list[str],
     exclude_patterns: tuple[str, ...] = (),
-) -> list[str]:
-    """Replace sibling dirs with `<parent>/*` only when every direct subdir has a manifest."""
+) -> tuple[list[str], set[str]]:
+    """Replace sibling dirs with `<parent>/*` only when every direct subdir has a manifest.
+
+    Returns `(resulting_dirs, generated_glob_patterns)` so callers can distinguish
+    generated wildcards from literal directory names containing glob characters.
+    """
     if len(directories) < 2:
-        return directories
+        return directories, set()
 
     root = root.resolve()
     dir_set = set(directories)
@@ -185,7 +194,7 @@ def collapse_sibling_globs(
         by_parent.setdefault(parent, []).append(d)
 
     replaced: set[str] = set()
-    result: set[str] = set(directories)
+    generated_globs: set[str] = set()
 
     for parent, children in sorted(by_parent.items()):
         if len(children) < 2:
@@ -209,29 +218,64 @@ def collapse_sibling_globs(
         if can_collapse and actual_subdirs and actual_subdirs == set(children):
             glob_pat = f"/{'*'}" if parent == "/" else f"{parent}/*"
             replaced.update(children)
-            result.add(glob_pat)
+            generated_globs.add(glob_pat)
 
-    result -= replaced
-    return sorted(dir_set - replaced | (result - dir_set))
+    return sorted((dir_set - replaced) | generated_globs), generated_globs
+
+
+def collapse_sibling_globs(
+    root: Path,
+    directories: list[str],
+    exclude_patterns: tuple[str, ...] = (),
+) -> list[str]:
+    """Replace sibling dirs with `<parent>/*` only when every direct subdir has a manifest."""
+    dirs, _ = _collapse_sibling_globs_with_meta(root, directories, exclude_patterns)
+    return dirs
 
 
 def _yaml_quote(value: str) -> str:
     return json.dumps(value)
 
 
-def _has_wildcard(path: str) -> bool:
-    return any(ch in path for ch in ("*", "?", "["))
+def _format_policy(
+    *,
+    interval: str,
+    actions_interval: str,
+    open_pull_requests_limit: int,
+    use_globs: bool,
+    exclude_patterns: tuple[str, ...],
+) -> str:
+    payload = {
+        "actions_interval": actions_interval,
+        "exclude": sorted(exclude_patterns),
+        "interval": interval,
+        "limit": open_pull_requests_limit,
+        "use_globs": bool(use_globs),
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
-def read_use_globs_policy(path: Path) -> bool | None:
-    """Read the persisted `use_globs` marker from an existing dependabot.yml, if present."""
+def read_policy(path: Path) -> dict[str, object]:
+    """Read the persisted generator policy from an existing dependabot.yml, if present."""
     if not path.is_file():
-        return None
+        return {}
     content = path.read_text(encoding="utf-8")
     match = POLICY_RE.search(content)
     if not match:
-        return None
-    return match.group(1) == "true"
+        return {}
+    try:
+        parsed = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return parsed
+
+
+def read_use_globs_policy(path: Path) -> bool | None:
+    """Read the persisted `use_globs` setting from an existing dependabot.yml, if present."""
+    value = read_policy(path).get("use_globs")
+    return value if isinstance(value, bool) else None
 
 
 def render_dependabot_yaml(
@@ -259,17 +303,25 @@ def render_dependabot_yaml(
         key=lambda eco: (0 if eco == "github-actions" else 1, eco),
     )
 
-    header = HEADER.format(use_globs="true" if use_globs else "false").rstrip("\n")
+    policy_json = _format_policy(
+        interval=interval,
+        actions_interval=actions_interval,
+        open_pull_requests_limit=open_pull_requests_limit,
+        use_globs=use_globs,
+        exclude_patterns=exclude_patterns,
+    )
+    header = HEADER.format(policy_json=policy_json).rstrip("\n")
     lines = [header, "", "version: 2", "updates:" if ordered_ecosystems else "updates: []"]
     for eco in ordered_ecosystems:
         dirs = list(ecosystems[eco])
+        generated_globs: set[str] = set()
         if eco == "github-actions":
             dirs = ["/"]
         elif use_globs and root is not None:
-            dirs = collapse_sibling_globs(root, dirs, exclude_patterns)
+            dirs, generated_globs = _collapse_sibling_globs_with_meta(root, dirs, exclude_patterns)
 
         lines.append(f"  - package-ecosystem: {_yaml_quote(eco)}")
-        if len(dirs) == 1 and not _has_wildcard(dirs[0]):
+        if len(dirs) == 1 and dirs[0] not in generated_globs:
             lines.append(f"    directory: {_yaml_quote(dirs[0])}")
         else:
             lines.append("    directories:")
@@ -323,20 +375,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--interval",
         choices=VALID_INTERVALS,
-        default="weekly",
-        help="Schedule interval for discovered ecosystems (default: weekly).",
+        default=None,
+        help=f"Schedule interval for discovered ecosystems (default: persisted or {DEFAULT_INTERVAL}).",
     )
     parser.add_argument(
         "--actions-interval",
         choices=VALID_INTERVALS,
-        default="monthly",
-        help="Schedule interval for github-actions (default: monthly).",
+        default=None,
+        help=f"Schedule interval for github-actions (default: persisted or {DEFAULT_ACTIONS_INTERVAL}).",
     )
     parser.add_argument(
         "--limit",
         type=int,
-        default=5,
-        help="open-pull-requests-limit per ecosystem (default: 5).",
+        default=None,
+        help=f"open-pull-requests-limit per ecosystem (default: persisted or {DEFAULT_LIMIT}).",
     )
     glob_mode = parser.add_mutually_exclusive_group()
     glob_mode.add_argument(
@@ -356,7 +408,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--exclude",
         action="append",
-        default=[],
+        default=None,
         metavar="PATTERN",
         help="Relative path or glob pattern to exclude from discovery (repeatable).",
     )
@@ -380,24 +432,46 @@ def main(argv: list[str] | None = None) -> int:
     if not root.is_dir():
         print(f"Error: root directory does not exist: {root}", file=sys.stderr)
         return 1
-    if args.limit < 0:
-        print("Error: --limit must be >= 0", file=sys.stderr)
-        return 1
-
     output_path = args.output if args.output.is_absolute() else root / args.output
+    persisted = read_policy(output_path)
+
+    interval = args.interval if args.interval is not None else persisted.get("interval", DEFAULT_INTERVAL)
+    actions_interval = (
+        args.actions_interval
+        if args.actions_interval is not None
+        else persisted.get("actions_interval", DEFAULT_ACTIONS_INTERVAL)
+    )
+    limit = args.limit if args.limit is not None else persisted.get("limit", DEFAULT_LIMIT)
     if args.use_globs is None:
-        persisted = read_use_globs_policy(output_path)
-        use_globs = persisted if persisted is not None else False
+        raw_globs = persisted.get("use_globs", DEFAULT_USE_GLOBS)
+        use_globs = raw_globs if isinstance(raw_globs, bool) else DEFAULT_USE_GLOBS
     else:
         use_globs = args.use_globs
+    if args.exclude is None:
+        raw_exclude = persisted.get("exclude", [])
+        excludes = tuple(str(x) for x in raw_exclude) if isinstance(raw_exclude, list) else ()
+    else:
+        excludes = tuple(args.exclude)
 
-    excludes = tuple(args.exclude)
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+        print("Error: --limit must be >= 0", file=sys.stderr)
+        return 1
+    if interval not in VALID_INTERVALS:
+        print(f"Error: interval must be one of {VALID_INTERVALS}, got {interval!r}", file=sys.stderr)
+        return 1
+    if actions_interval not in VALID_INTERVALS:
+        print(
+            f"Error: actions_interval must be one of {VALID_INTERVALS}, got {actions_interval!r}",
+            file=sys.stderr,
+        )
+        return 1
+
     ecosystems = discover_ecosystems(root, exclude_patterns=excludes)
     rendered = render_dependabot_yaml(
         ecosystems,
-        interval=args.interval,
-        actions_interval=args.actions_interval,
-        open_pull_requests_limit=args.limit,
+        interval=interval,
+        actions_interval=actions_interval,
+        open_pull_requests_limit=limit,
         root=root,
         use_globs=use_globs,
         exclude_patterns=excludes,

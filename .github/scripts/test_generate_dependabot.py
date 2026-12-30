@@ -247,6 +247,84 @@ class GenerateDependabotTests(unittest.TestCase):
             content = out.read_text(encoding="utf-8")
             self.assertIn('      - "/services/api"\n      - "/services/worker"', content)
 
+    def test_header_exclude_paths_example_has_no_leading_slash(self) -> None:
+        yaml_text = gd.render_dependabot_yaml({})
+        self.assertIn('exclude-paths: ["packages/examples"]', yaml_text)
+        self.assertNotIn('exclude-paths: ["/packages/examples"]', yaml_text)
+
+    def test_literal_wildcard_directory_name_uses_singular_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            yaml_text = gd.render_dependabot_yaml(
+                {"npm": ["/packages/web*"]},
+                root=root,
+                use_globs=False,
+            )
+            self.assertIn('  - package-ecosystem: "npm"\n    directory: "/packages/web*"', yaml_text)
+            self.assertNotIn('directories:\n      - "/packages/web*"', yaml_text)
+
+    def test_persisted_full_policy_survives_plain_check_and_update(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _touch(root, "a/package.json", "{}")
+            _touch(root, "b/package.json", "{}")
+            out = root / ".github/dependabot.yml"
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = gd.main(
+                    [
+                        "--root",
+                        str(root),
+                        "--exclude",
+                        "b",
+                        "--interval",
+                        "daily",
+                        "--actions-interval",
+                        "weekly",
+                        "--limit",
+                        "2",
+                        "--use-globs",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            policy = gd.read_policy(out)
+            self.assertEqual(
+                policy,
+                {
+                    "actions_interval": "weekly",
+                    "exclude": ["b"],
+                    "interval": "daily",
+                    "limit": 2,
+                    "use_globs": True,
+                },
+            )
+            content = out.read_text(encoding="utf-8")
+            self.assertIn('directory: "/a"', content)
+            self.assertNotIn('"/b"', content)
+            self.assertIn('interval: "daily"', content)
+            self.assertIn("open-pull-requests-limit: 2", content)
+
+            # Plain --check passes using all persisted settings.
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = gd.main(["--root", str(root), "--check"])
+            self.assertEqual(rc, 0)
+
+            # Plain update keeps persisted exclusions, intervals, limit, and use_globs.
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = gd.main(["--root", str(root)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(gd.read_policy(out), policy)
+
+            # Explicit CLI flag overrides only that option.
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = gd.main(["--root", str(root), "--interval", "monthly"])
+            self.assertEqual(rc, 0)
+            updated_policy = gd.read_policy(out)
+            self.assertEqual(updated_policy["interval"], "monthly")
+            self.assertEqual(updated_policy["exclude"], ["b"])
+            self.assertEqual(updated_policy["limit"], 2)
+            self.assertTrue(updated_policy["use_globs"])
+
     def test_template_repo_dependabot_yml_matches_generator(self) -> None:
         repo_root = SCRIPTS_DIR.parent.parent
         out = io.StringIO()

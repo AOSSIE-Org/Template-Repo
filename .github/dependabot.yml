@@ -9,9 +9,9 @@
 # For monorepos within a declared ecosystem, Dependabot supports `directories` with globs
 # (and `exclude-paths`) instead of singular `directory`:
 #   directories: ["/", "/packages/*"]
-#   exclude-paths: ["/packages/examples"]
+#   exclude-paths: ["packages/examples"]
 # Pass `--use-globs` to collapse sibling folders when every sibling contains a manifest.
-# dependabot-autodiscover: use_globs=false
+# dependabot-autodiscover: {"actions_interval":"monthly","exclude":[],"interval":"weekly","limit":5,"use_globs":false}
 
 version: 2
 updates:
