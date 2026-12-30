@@ -14,6 +14,7 @@ import fnmatch
 import json
 import os
 import posixpath
+import re
 import sys
 from pathlib import Path
 
@@ -76,7 +77,10 @@ HEADER = """# Dependabot configuration
 #   directories: ["/", "/packages/*"]
 #   exclude-paths: ["/packages/examples"]
 # Pass `--use-globs` to collapse sibling folders when every sibling contains a manifest.
+# dependabot-autodiscover: use_globs={use_globs}
 """
+
+POLICY_RE = re.compile(r"^#\s*dependabot-autodiscover:\s*use_globs=(true|false)\s*$", re.MULTILINE)
 
 
 def _is_excluded(rel_posix: str, exclude_patterns: tuple[str, ...]) -> bool:
@@ -190,14 +194,19 @@ def collapse_sibling_globs(
         if not parent_fs.is_dir():
             continue
         actual_subdirs: set[str] = set()
+        can_collapse = True
         for entry in parent_fs.iterdir():
-            if not entry.is_dir(follow_symlinks=False) or entry.name in SKIP_DIRS:
+            if not entry.is_dir():
                 continue
+            if entry.is_symlink() or entry.name in SKIP_DIRS:
+                can_collapse = False
+                break
             rel_child = entry.relative_to(root).as_posix()
             if _is_excluded(rel_child, exclude_patterns):
-                continue
+                can_collapse = False
+                break
             actual_subdirs.add(f"/{rel_child}")
-        if actual_subdirs and actual_subdirs == set(children):
+        if can_collapse and actual_subdirs and actual_subdirs == set(children):
             glob_pat = f"/{'*'}" if parent == "/" else f"{parent}/*"
             replaced.update(children)
             result.add(glob_pat)
@@ -208,6 +217,21 @@ def collapse_sibling_globs(
 
 def _yaml_quote(value: str) -> str:
     return json.dumps(value)
+
+
+def _has_wildcard(path: str) -> bool:
+    return any(ch in path for ch in ("*", "?", "["))
+
+
+def read_use_globs_policy(path: Path) -> bool | None:
+    """Read the persisted `use_globs` marker from an existing dependabot.yml, if present."""
+    if not path.is_file():
+        return None
+    content = path.read_text(encoding="utf-8")
+    match = POLICY_RE.search(content)
+    if not match:
+        return None
+    return match.group(1) == "true"
 
 
 def render_dependabot_yaml(
@@ -235,7 +259,8 @@ def render_dependabot_yaml(
         key=lambda eco: (0 if eco == "github-actions" else 1, eco),
     )
 
-    lines = [HEADER.rstrip("\n"), "", "version: 2", "updates:" if ordered_ecosystems else "updates: []"]
+    header = HEADER.format(use_globs="true" if use_globs else "false").rstrip("\n")
+    lines = [header, "", "version: 2", "updates:" if ordered_ecosystems else "updates: []"]
     for eco in ordered_ecosystems:
         dirs = list(ecosystems[eco])
         if eco == "github-actions":
@@ -244,7 +269,7 @@ def render_dependabot_yaml(
             dirs = collapse_sibling_globs(root, dirs, exclude_patterns)
 
         lines.append(f"  - package-ecosystem: {_yaml_quote(eco)}")
-        if len(dirs) == 1:
+        if len(dirs) == 1 and not _has_wildcard(dirs[0]):
             lines.append(f"    directory: {_yaml_quote(dirs[0])}")
         else:
             lines.append("    directories:")
@@ -313,10 +338,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=5,
         help="open-pull-requests-limit per ecosystem (default: 5).",
     )
-    parser.add_argument(
+    glob_mode = parser.add_mutually_exclusive_group()
+    glob_mode.add_argument(
         "--use-globs",
+        dest="use_globs",
         action="store_true",
+        default=None,
         help="Collapse sibling dirs to <parent>/* when every direct subdir has a manifest.",
+    )
+    glob_mode.add_argument(
+        "--no-use-globs",
+        dest="use_globs",
+        action="store_false",
+        default=None,
+        help="Always emit explicit directory paths instead of collapsing sibling globs.",
     )
     parser.add_argument(
         "--exclude",
@@ -349,6 +384,13 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: --limit must be >= 0", file=sys.stderr)
         return 1
 
+    output_path = args.output if args.output.is_absolute() else root / args.output
+    if args.use_globs is None:
+        persisted = read_use_globs_policy(output_path)
+        use_globs = persisted if persisted is not None else False
+    else:
+        use_globs = args.use_globs
+
     excludes = tuple(args.exclude)
     ecosystems = discover_ecosystems(root, exclude_patterns=excludes)
     rendered = render_dependabot_yaml(
@@ -357,15 +399,13 @@ def main(argv: list[str] | None = None) -> int:
         actions_interval=args.actions_interval,
         open_pull_requests_limit=args.limit,
         root=root,
-        use_globs=args.use_globs,
+        use_globs=use_globs,
         exclude_patterns=excludes,
     )
 
     if args.dry_run:
         sys.stdout.write(rendered)
         return 0
-
-    output_path = args.output if args.output.is_absolute() else root / args.output
 
     if args.check:
         if not output_path.is_file():
@@ -389,7 +429,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(rendered, encoding="utf-8", newline="\n")
+    with output_path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(rendered)
     print(f"Updated {output_path} with {len(ecosystems)} ecosystem(s): {', '.join(sorted(ecosystems)) or 'none'}")
     return 0
 

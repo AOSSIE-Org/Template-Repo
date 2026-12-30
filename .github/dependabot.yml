@@ -11,6 +11,7 @@
 #   directories: ["/", "/packages/*"]
 #   exclude-paths: ["/packages/examples"]
 # Pass `--use-globs` to collapse sibling folders when every sibling contains a manifest.
+# dependabot-autodiscover: use_globs=false
 
 version: 2
 updates:

@@ -185,6 +185,68 @@ class GenerateDependabotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gd.render_dependabot_yaml({}, open_pull_requests_limit=-1)
 
+    def test_glob_does_not_reintroduce_excluded_or_skipped_siblings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _touch(root, "other/package.json", "{}")
+            _touch(root, "services/api/package.json", "{}")
+            _touch(root, "services/worker/package.json", "{}")
+            _touch(root, "services/examples/package.json", "{}")
+
+            ecosystems = gd.discover_ecosystems(root, exclude_patterns=("services/examples",))
+            collapsed = gd.collapse_sibling_globs(
+                root, ecosystems["npm"], exclude_patterns=("services/examples",)
+            )
+            self.assertEqual(collapsed, ["/other", "/services/api", "/services/worker"])
+            self.assertNotIn("/services/*", collapsed)
+
+            # A skipped directory (e.g. vendor) next to manifests must also block collapsing.
+            _touch(root, "packages/a/package.json", "{}")
+            _touch(root, "packages/b/package.json", "{}")
+            _touch(root, "packages/vendor/package.json", "{}")
+            ecosystems = gd.discover_ecosystems(root)
+            collapsed = gd.collapse_sibling_globs(root, ecosystems["npm"])
+            self.assertIn("/packages/a", collapsed)
+            self.assertIn("/packages/b", collapsed)
+            self.assertNotIn("/packages/*", collapsed)
+
+    def test_single_wildcard_path_uses_plural_directories_key(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _touch(root, "services/api/package.json", "{}")
+            _touch(root, "services/worker/package.json", "{}")
+
+            ecosystems = gd.discover_ecosystems(root)
+            yaml_text = gd.render_dependabot_yaml(ecosystems, root=root, use_globs=True)
+            self.assertIn('  - package-ecosystem: "npm"\n    directories:\n      - "/services/*"', yaml_text)
+            self.assertNotIn('directory: "/services/*"', yaml_text)
+
+    def test_persisted_use_globs_policy_passes_default_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _touch(root, "services/api/package.json", "{}")
+            _touch(root, "services/worker/package.json", "{}")
+            out = root / ".github/dependabot.yml"
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = gd.main(["--root", str(root), "--use-globs"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(gd.read_use_globs_policy(out))
+            self.assertIn('directories:\n      - "/services/*"', out.read_text(encoding="utf-8"))
+
+            # Plain --check honors the persisted use_globs=true marker.
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = gd.main(["--root", str(root), "--check"])
+            self.assertEqual(rc, 0)
+
+            # Explicit --no-use-globs switches the file back to explicit paths and persists false.
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = gd.main(["--root", str(root), "--no-use-globs"])
+            self.assertEqual(rc, 0)
+            self.assertFalse(gd.read_use_globs_policy(out))
+            content = out.read_text(encoding="utf-8")
+            self.assertIn('      - "/services/api"\n      - "/services/worker"', content)
+
     def test_template_repo_dependabot_yml_matches_generator(self) -> None:
         repo_root = SCRIPTS_DIR.parent.parent
         out = io.StringIO()
